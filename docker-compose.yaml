@@ -1,0 +1,294 @@
+x-patroni-env: &patroni_env
+  POSTGRES_PASSWORD: ${POSTGRES_PASS}
+  PATRONI_SUPERUSER_USERNAME: ${POSTGRES_USER}
+  PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_PASS}
+  PATRONI_REPLICATION_USERNAME: replicator
+  PATRONI_REPLICATION_PASSWORD: replicator
+  PATRONI_LOG_LEVEL: INFO
+  PATRONI_SCOPE: wylt
+  PATRONI_NAMESPACE: /service/
+  PATRONI_ETCD_HOSTS: '["http://etcd1:2379","http://etcd2:2379","http://etcd3:2379"]'
+
+x-etcd-env: &etcd_env
+  ETCD_INITIAL_CLUSTER_STATE: new
+  ETCD_INITIAL_CLUSTER_TOKEN: pgcluster
+  ETCD_ENABLE_V2: "true"
+  ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+  ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+  ETCD_INITIAL_CLUSTER: etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+
+
+
+
+services:
+
+
+  patroni1:
+    image: prodigyf/patroni
+    container_name: patroni1
+    hostname: patroni1
+    environment:
+      <<: *patroni_env
+      PATRONI_NAME: patroni1
+      PATRONI_RESTAPI_LISTEN: 0.0.0.0:8008
+      PATRONI_RESTAPI_CONNECT_ADDRESS: patroni1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni1:5432
+      PATRONI_POSTGRESQL_LISTEN: 0.0.0.0:5432
+    volumes:
+      - patroni1-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD", "curl", "-fs", "http://localhost:8008/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      - etcd1
+      - etcd2
+      - etcd3
+
+  patroni2:
+    image: prodigyf/patroni
+    container_name: patroni2
+    hostname: patroni2
+    environment:
+      <<: *patroni_env
+      PATRONI_NAME: patroni2
+      PATRONI_RESTAPI_LISTEN: 0.0.0.0:8008
+      PATRONI_RESTAPI_CONNECT_ADDRESS: patroni2:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni2:5432
+      PATRONI_POSTGRESQL_LISTEN: 0.0.0.0:5432
+    volumes:
+      - patroni2-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD", "curl", "-fs", "http://localhost:8008/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      - etcd1
+      - etcd2
+      - etcd3
+
+  patroni3:
+    image: prodigyf/patroni
+    container_name: patroni3
+    hostname: patroni3
+    environment:
+      <<: *patroni_env
+      PATRONI_NAME: patroni3
+      PATRONI_RESTAPI_LISTEN: 0.0.0.0:8008
+      PATRONI_RESTAPI_CONNECT_ADDRESS: patroni3:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni3:5432
+      PATRONI_POSTGRESQL_LISTEN: 0.0.0.0:5432
+    volumes:
+      - patroni3-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD", "curl", "-fs", "http://localhost:8008/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      - etcd1
+      - etcd2
+      - etcd3
+
+  etcd1:
+    image: quay.io/coreos/etcd:v3.5.9
+    hostname: etcd1
+    container_name: etcd1
+    environment:
+      <<: *etcd_env
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd1:2379
+    command: etcd --name etcd1 --initial-advertise-peer-urls http://etcd1:2380
+    volumes:
+      - etcd1-data:/etcd-data
+
+  etcd2:
+    image: quay.io/coreos/etcd:v3.5.9
+    hostname: etcd2
+    container_name: etcd2
+    environment:
+      <<: *etcd_env
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd2:2379
+    command: etcd --name etcd2 --initial-advertise-peer-urls http://etcd2:2380
+    volumes:
+      - etcd2-data:/etcd-data
+
+  etcd3:
+    image: quay.io/coreos/etcd:v3.5.9
+    hostname: etcd3
+    container_name: etcd3
+    environment:
+      <<: *etcd_env
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd3:2379
+    command: etcd --name etcd3 --initial-advertise-peer-urls http://etcd3:2380
+    volumes:
+      - etcd3-data:/etcd-data
+
+  haproxy:
+    build:
+      context: ./
+      dockerfile: Dockerfile.haproxy
+    container_name: haproxy
+    hostname: haproxy
+    dns:
+      - 127.0.0.11
+    environment:
+      PATRONI_SUPERUSER_USERNAME: ${POSTGRES_USER}
+      PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_PASS}
+      PATRONI_REPLICATION_USERNAME: replicator
+      PATRONI_REPLICATION_PASSWORD: replicator
+      ETCDCTL_ENDPOINTS: http://etcd1:2379,http://etcd2:2379,http://etcd3:2379
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASS}
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "5432:5000"
+      - "7000:7000"
+      - "5001:5001"
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -q -h haproxy -p 5000 -U $${PGUSER}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    depends_on:
+      - patroni1
+      - patroni2
+      - patroni3
+
+
+
+  postgres_exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter
+    container_name: tf2_postgres_exporter
+    ports:
+      - "9187:9187"
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER}:${POSTGRES_PASS}@haproxy:5000/postgres?sslmode=disable"
+    depends_on:
+      - haproxy
+  prometheus:
+    image: prom/prometheus
+    container_name: tf2_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-storage:/prometheus
+  grafana:
+    image: grafana/grafana
+    container_name: tf2_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana-storage:/var/lib/grafana
+
+
+
+  flyway:
+    image: flyway/flyway:10
+    container_name: tf2_flyway
+    depends_on:
+      haproxy:
+        condition: service_healthy
+    volumes:
+      - ./flyway/sql:/flyway/sql
+      - ./flyway/conf:/flyway/conf
+    environment:
+      FLYWAY_BASELINE_ON_MIGRATE: "true"
+      FLYWAY_CONNECT_RETRIES: 10
+      FLYWAY_TARGET: ${MIGRATION_VERSION:-latest}
+      FLYWAY_URL: jdbc:postgresql://haproxy:5000/postgres
+      FLYWAY_USER: ${POSTGRES_USER}
+      FLYWAY_PASSWORD: ${POSTGRES_PASS}
+    command: migrate
+
+  create_analysts:
+    image: postgres:15
+    container_name: tf2_analyst_creator
+    depends_on:
+      flyway:
+        condition: service_completed_successfully
+    volumes:
+      - ./init/02-create_analysts.sql:/scripts/02-create_analysts.sql
+      - ./init/03-create_concrete_analysts.sh:/scripts/03-create_concrete_analysts.sh
+    environment:
+      PGPASSWORD: ${POSTGRES_PASS}
+    entrypoint: >
+      bash -c "
+        psql -h haproxy -U ${POSTGRES_USER} -d postgres -f /scripts/02-create_analysts.sql &&
+        bash /scripts/03-create_concrete_analysts.sh
+      "
+    restart: "no"
+
+  seed:
+    build: 
+      context: .
+      dockerfile: Dockerfile.seed
+    depends_on:
+      flyway:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASS}@haproxy:5000/postgres"
+      APP_ENV: ${APP_ENV:-dev}
+    command: sh -c "if [ \"$APP_ENV\" = \"dev\" ]; then python seed/main.py; else echo 'Skipping seeding (APP_ENV not dev)'; fi"
+    restart: "no"
+
+  immitation:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ./:/app
+    env_file:
+      - .env
+    depends_on:
+      haproxy:
+        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
+      seed: 
+        condition: service_completed_successfully
+    command: >
+      sh -c "
+        apt-get update &&
+        apt-get install -y gcc libpq-dev &&
+        pip install --no-cache-dir -r requirements.txt &&
+        python monitoring/immitation.py
+      "
+    ports:
+      - "8001:8001"
+
+
+  backup:
+    build:
+      context: .
+      dockerfile: Dockerfile.backup
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASS}@haproxy:5000/postgres
+      BACKUP_DIR: /app/backups
+      BACKUP_INTERVAL_CRON: "*/5 * * * *"
+      BACKUP_RETENTION_COUNT: "3"
+    volumes:
+      - ./backups:/app/backups
+    depends_on:
+      - haproxy
+
+
+volumes:
+  pg_data:
+  grafana-storage:
+  prometheus-storage:
+  etcd1-data:
+  etcd2-data:
+  etcd3-data:
+  patroni1-data:
+  patroni2-data:
+  patroni3-data:

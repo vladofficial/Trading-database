@@ -1,0 +1,9 @@
+FROM haproxytech/haproxy-debian:latest
+
+USER root
+
+RUN /usr/local/sbin/haproxy -c -V -f /usr/local/etc/haproxy/haproxy.cfg
+
+RUN sh -c "apt-get update && apt-get install -y postgresql-client"
+
+USER haproxy
